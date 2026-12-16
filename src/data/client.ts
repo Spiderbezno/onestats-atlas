@@ -1,14 +1,21 @@
-import { ONESTATS_API_BASE } from './indicators';
+import {
+  HISTORICAL_BATCH_IDS,
+  ONESTATS_API_BASE,
+  PROJECTION_BATCH_IDS,
+} from './indicators';
 import { parseOneStatsSearchResults } from './customIndicators';
+import { buildDatasetBundle, type OneStatsDataResponseRaw } from './parser';
 import type { DatasetBundle, IndicatorSeries, OneStatsSearchResult } from './types';
 
 export interface FetchDatasetOptions {
-  /** Force a live refetch from the upstream OneStats API via the proxy. */
+  /** Force a live refetch from the upstream OneStats API (via proxy or direct CORS). */
   refresh?: boolean;
   /** Optional custom API base path (defaults to "/api/onestats"). */
   basePath?: string;
   /** Optional AbortSignal for cancellation. */
   signal?: AbortSignal;
+  /** Optional custom fetch implementation (useful for tests). */
+  fetchImpl?: typeof fetch;
 }
 
 export interface SearchOneStatsOptions {
@@ -36,22 +43,82 @@ function isJsonResponse(response: Response): boolean {
   return contentType.toLowerCase().includes('application/json');
 }
 
+const HISTORICAL_FROM_YEAR = 2015;
+const HISTORICAL_TO_YEAR = 2025;
+const PROJECTION_FROM_YEAR = 2015;
+const PROJECTION_TO_YEAR = 2045;
+
+/**
+ * Fetches all 17 primary indicators + the 2040 climate companion series directly
+ * from the live OneStats API (which allows CORS `*`) in two parallel batch calls.
+ */
+export async function fetchLiveDatasetBundleFromOneStats(
+  options: Pick<FetchDatasetOptions, 'signal' | 'fetchImpl'> = {}
+): Promise<DatasetBundle> {
+  const { signal, fetchImpl = fetch } = options;
+
+  const historicalParams = new URLSearchParams({
+    indicator: HISTORICAL_BATCH_IDS.join(','),
+    countries: 'all',
+    from: String(HISTORICAL_FROM_YEAR),
+    to: String(HISTORICAL_TO_YEAR),
+  });
+  const projectionParams = new URLSearchParams({
+    indicator: PROJECTION_BATCH_IDS.join(','),
+    countries: 'all',
+    from: String(PROJECTION_FROM_YEAR),
+    to: String(PROJECTION_TO_YEAR),
+  });
+
+  const [historicalRes, projectionRes] = await Promise.all([
+    fetchImpl(`${ONESTATS_API_BASE}/v1/data?${historicalParams.toString()}`, {
+      headers: { Accept: 'application/json' },
+      signal,
+    }),
+    fetchImpl(`${ONESTATS_API_BASE}/v1/data?${projectionParams.toString()}`, {
+      headers: { Accept: 'application/json' },
+      signal,
+    }),
+  ]);
+
+  if (!historicalRes.ok) {
+    throw new Error(`OneStats live historical batch failed (HTTP ${historicalRes.status})`);
+  }
+  if (!projectionRes.ok) {
+    throw new Error(`OneStats live projection batch failed (HTTP ${projectionRes.status})`);
+  }
+
+  const [historicalBatch, projectionBatch] = (await Promise.all([
+    historicalRes.json(),
+    projectionRes.json(),
+  ])) as [OneStatsDataResponseRaw, OneStatsDataResponseRaw];
+
+  return buildDatasetBundle(
+    historicalBatch,
+    projectionBatch,
+    new Date().toISOString(),
+    'onestats-live'
+  );
+}
+
 /**
  * Fetches the full OneStats Atlas DatasetBundle.
- * Prefers the local proxy endpoint (/api/onestats/bundle), which serves from
- * disk/memory cache or fetches live from OneStats (?refresh=1).
- * Falls back to the bundled static OneStats snapshot (/data/onestats-snapshot.json)
- * when running as a static preview/build without the proxy server.
+ * 1. Prefers the local proxy endpoint (/api/onestats/bundle), which serves from
+ *    disk/memory cache or fetches live from OneStats (?refresh=1).
+ * 2. On static hosts without the proxy:
+ *    - When `refresh` is true, fetches LIVE directly from `https://onestats.org/v1/data`
+ *      (CORS `*`) so clicking Refresh actually pulls fresh upstream data.
+ *    - Otherwise loads the bundled static snapshot (/data/onestats-snapshot.json) instantly.
  */
 export async function fetchDatasetBundle(
   options: FetchDatasetOptions = {}
 ): Promise<DatasetBundle> {
-  const { refresh = false, basePath = DEFAULT_API_BASE, signal } = options;
+  const { refresh = false, basePath = DEFAULT_API_BASE, signal, fetchImpl = fetch } = options;
   const query = refresh ? '?refresh=1' : '';
   const apiUrl = `${basePath}/bundle${query}`;
 
   try {
-    const response = await fetch(apiUrl, {
+    const response = await fetchImpl(apiUrl, {
       headers: { Accept: 'application/json' },
       signal,
     });
@@ -62,10 +129,21 @@ export async function fetchDatasetBundle(
     if (signal?.aborted) {
       throw error;
     }
-    // Fall through to static snapshot if proxy is unavailable (e.g., static hosting)
+    // Fall through when proxy is unavailable (e.g., static hosting)
   }
 
-  const fallbackResponse = await fetch(STATIC_SNAPSHOT_URL, {
+  if (refresh) {
+    try {
+      return await fetchLiveDatasetBundleFromOneStats({ signal, fetchImpl });
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error;
+      }
+      // If upstream is unreachable/offline, fall back to bundled snapshot
+    }
+  }
+
+  const fallbackResponse = await fetchImpl(STATIC_SNAPSHOT_URL, {
     headers: { Accept: 'application/json' },
     signal,
   });
