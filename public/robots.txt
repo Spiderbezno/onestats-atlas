@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+
+Sitemap: https://onestats-atlas.j2agm.workers.dev/sitemap.xml

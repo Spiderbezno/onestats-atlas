@@ -111,6 +111,34 @@ export const App: React.FC = () => {
     }
   }, [config, locale]);
 
+  // Keep document title and meta description aligned with active locale and mode
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const isEs = locale === 'es';
+    const title =
+      activeMode === 'game'
+        ? isEs
+          ? 'Desafío Diario — OneStats Atlas'
+          : 'Daily Data Challenge — OneStats Atlas'
+        : isEs
+          ? 'OneStats Atlas — Comparador Global de Países, Inversión y Clima 2040'
+          : 'OneStats Atlas — Global Relocation, Investment & Climate 2040 Comparator';
+    const description =
+      activeMode === 'game'
+        ? isEs
+          ? 'Pon a prueba tu intuición global con datos reales de OneStats: Mayor o Menor y Misterio de Curvas diarios.'
+          : 'Test your global intuition against real OneStats data: Daily Higher/Lower and Curve Mystery challenges.'
+        : isEs
+          ? 'Compara 199 países con datos en vivo del Banco Mundial, FMI, proyecciones climáticas 2040 y Ember. Personaliza pesos y juega el Desafío Diario.'
+          : 'Compare 199 countries using live World Bank, IMF, CCKP 2040 climate, and Ember data. Build custom weight rankings and play the Daily Data Challenge.';
+
+    document.title = title;
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc) {
+      metaDesc.setAttribute('content', description);
+    }
+  }, [locale, activeMode]);
+
   // Deterministic live scoring (<5ms for 194 countries)
   const scoringResult = useMemo(() => {
     if (!dataset) return null;
