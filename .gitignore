@@ -1,0 +1,18 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+
+# Local runtime cache
+.cache/
+
+# Cloudflare local state
+.wrangler/
+.cf/
+
+# OS & editor files
+.DS_Store
+*.log
+.env
+.env.local
