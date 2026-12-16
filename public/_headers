@@ -8,6 +8,7 @@
 
 /og-card.png
   Cache-Control: public, max-age=86400
+  Access-Control-Allow-Origin: *
 
 /data/onestats-snapshot.json
   Cache-Control: public, max-age=3600, stale-while-revalidate=86400
